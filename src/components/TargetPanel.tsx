@@ -1,6 +1,6 @@
 import { useRadarStore, getTargetColor } from '../store/useRadarStore.js';
-import { TargetCartesian, TARGET_TYPE_LABELS } from '../../shared/types.js';
-import { Crosshair, Plane, AlertTriangle, Clock, Gauge, Navigation, MapPin } from 'lucide-react';
+import { TargetCartesian, TARGET_TYPE_LABELS, TrackState } from '../../shared/types.js';
+import { Crosshair, Plane, AlertTriangle, Clock, Gauge, Navigation, MapPin, Eye, EyeOff } from 'lucide-react';
 
 export default function TargetPanel() {
   const { targets, selectedTargetId, selectTarget, isConnected } = useRadarStore();
@@ -65,12 +65,15 @@ export default function TargetPanel() {
                   <div className="flex items-center justify-between mb-1">
                     <div className="flex items-center gap-2">
                       <div
-                        className="w-2 h-2 rounded-full animate-pulse"
+                        className={`w-2 h-2 rounded-full ${target.trackState === 'coasting' ? 'animate-pulse' : ''}`}
                         style={{ backgroundColor: getTargetColor(target.iff) }}
                       />
                       <span className="text-xs font-mono text-gray-300 truncate max-w-[100px]">
                         {target.id.slice(-8)}
                       </span>
+                      {target.trackState === 'coasting' && (
+                        <EyeOff className="w-3 h-3 text-yellow-500 animate-pulse" />
+                      )}
                     </div>
                     <span className={`text-[10px] px-1.5 py-0.5 rounded border ${iff.color}`}>
                       {iff.label}
@@ -121,6 +124,19 @@ export default function TargetPanel() {
                 <span className="text-gray-500">敌我:</span>
                 <span className={getIFFLabel(selectedTarget.iff).color.replace('bg-', 'text-').split(' ')[0]}>
                   {getIFFLabel(selectedTarget.iff).label}
+                </span>
+              </div>
+              
+              <div className="flex justify-between">
+                <span className="text-gray-500">跟踪状态:</span>
+                <span className={
+                  selectedTarget.trackState === 'tracking' ? 'text-green-400' :
+                  selectedTarget.trackState === 'coasting' ? 'text-yellow-400 animate-pulse' :
+                  selectedTarget.trackState === 'lost' ? 'text-red-400' : 'text-gray-400'
+                }>
+                  {selectedTarget.trackState === 'tracking' ? '实时跟踪' :
+                   selectedTarget.trackState === 'coasting' ? '盲推预估' :
+                   selectedTarget.trackState === 'lost' ? '信号丢失' : '初始化'}
                 </span>
               </div>
               

@@ -18,6 +18,7 @@ export const CONSTANTS = {
 export type TargetType = 'fighter' | 'bomber' | 'missile' | 'helicopter' | 'civil' | 'unknown';
 export type IFFCode = 'friendly' | 'hostile' | 'neutral' | 'unknown';
 export type RadarStatus = 'online' | 'offline' | 'error';
+export type TrackState = 'init' | 'tracking' | 'coasting' | 'lost';
 export type AlertType = 'incursion' | 'proximity' | 'lost' | 'new' | 'speed' | 'altitude' | 'heading' | 'ifff_change' | 'system';
 export type AlertSeverity = 'critical' | 'warning' | 'info';
 export type WSMessageType = 'target_update' | 'radar_status' | 'alert' | 'batch_update' | 'config' | 'scan_update';
@@ -55,6 +56,7 @@ export interface TargetCartesian {
   type: TargetType;
   iff: IFFCode;
   confidence: number;
+  trackState?: TrackState;
 }
 
 export interface RadarSite {

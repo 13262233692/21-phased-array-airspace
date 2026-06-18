@@ -30,11 +30,11 @@ function processSphericalTargets(targets: TargetSpherical[], radarId: string, ti
   for (const sphericalTarget of targets) {
     const cartesianTarget = fastSphericalToCartesian(sphericalTarget, radar, timestamp);
     
-    targetTracker.update(cartesianTarget);
+    const filteredTarget = targetTracker.update(cartesianTarget);
     
-    wsService.queueTargetUpdate(cartesianTarget);
+    wsService.queueTargetUpdate(filteredTarget);
     
-    checkForAlerts(cartesianTarget);
+    checkForAlerts(filteredTarget);
   }
 }
 
@@ -88,6 +88,14 @@ function updateRadarScan(): void {
   wsService.updateRadarSites(radarSites);
 }
 scanTimer = setInterval(updateRadarScan, 50);
+
+setInterval(() => {
+  const now = Date.now();
+  const coastedTargets = targetTracker.performCoasting(now);
+  for (const coasted of coastedTargets) {
+    wsService.queueTargetUpdate(coasted);
+  }
+}, 200);
 
 setInterval(() => {
   targetTracker.cleanupStaleTargets();

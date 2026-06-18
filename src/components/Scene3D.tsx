@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { useRadarStore, getTargetColor } from '../store/useRadarStore.js';
-import { TargetCartesian, RadarSite, TrajectoryPoint, CONSTANTS } from '../../shared/types.js';
+import { TargetCartesian, RadarSite, TrajectoryPoint, CONSTANTS, TrackState } from '../../shared/types.js';
 import {
   toSceneCoords,
   createRadarBeam,
@@ -180,9 +180,31 @@ export default function Scene3D() {
       
       targetsMapRef.current.forEach((targetObj) => {
         const age = (now - targetObj.lastUpdate) / 1000;
+        const isCoasting = targetObj.target.trackState === 'coasting';
+        
         targetObj.mesh.children.forEach((child) => {
           if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-            child.material.opacity = Math.max(0.3, 1 - age * 0.1);
+            if (isCoasting) {
+              const blink = Math.sin(now * 0.01) * 0.3 + 0.4;
+              child.material.opacity = blink;
+              child.material.transparent = true;
+              child.material.emissiveIntensity = 0.6;
+            } else {
+              child.material.opacity = Math.max(0.3, 1 - age * 0.1);
+              child.material.transparent = age > 3;
+              child.material.emissiveIntensity = 0.3;
+            }
+          }
+          if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+            if (isCoasting) {
+              const blink = Math.sin(now * 0.01) * 0.2 + 0.3;
+              child.material.opacity = blink;
+            } else {
+              child.material.opacity = Math.max(0.2, 0.5 - age * 0.05);
+            }
+          }
+          if (child instanceof THREE.PointLight) {
+            child.intensity = isCoasting ? 0.5 : 1;
           }
         });
       });

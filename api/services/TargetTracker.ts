@@ -1,4 +1,5 @@
-import { CONSTANTS, TargetCartesian, TrajectoryPoint } from '../../shared/types.js';
+import { CONSTANTS, TargetCartesian, TrajectoryPoint, TargetType } from '../../shared/types.js';
+import { AlphaBetaGammaFilter, TrackState } from './TrackFilter.js';
 
 export class RingBuffer<T> {
   private buffer: T[];
@@ -50,10 +51,15 @@ export class RingBuffer<T> {
 
 export interface TargetInfo {
   current: TargetCartesian;
+  rawCurrent: TargetCartesian;
   trajectory: RingBuffer<TrajectoryPoint>;
+  filter: AlphaBetaGammaFilter;
+  trackState: TrackState;
   firstSeen: number;
   lastSeen: number;
   updateCount: number;
+  coastCount: number;
+  lastInnovation: number;
 }
 
 export interface TrackerStats {
@@ -61,6 +67,8 @@ export interface TrackerStats {
   totalTargets: number;
   totalUpdates: number;
   droppedTargets: number;
+  coastingTargets: number;
+  filteredUpdates: number;
 }
 
 export class TargetTracker {
@@ -68,11 +76,14 @@ export class TargetTracker {
   private maxTargets: number;
   private trajectoryCapacity: number;
   private targetTimeout: number = 30000;
+  private coastCheckInterval: number = 200;
   private stats: TrackerStats = {
     activeTargets: 0,
     totalTargets: 0,
     totalUpdates: 0,
     droppedTargets: 0,
+    coastingTargets: 0,
+    filteredUpdates: 0,
   };
 
   constructor(
@@ -83,69 +94,135 @@ export class TargetTracker {
     this.trajectoryCapacity = trajectoryCapacity;
   }
 
-  update(target: TargetCartesian): void {
-    const existing = this.targets.get(target.id);
-    
+  update(rawTarget: TargetCartesian): TargetCartesian {
+    const existing = this.targets.get(rawTarget.id);
+
     if (existing) {
-      existing.current = target;
-      existing.lastSeen = target.timestamp;
+      const filtered = existing.filter.update(rawTarget);
+
+      existing.rawCurrent = rawTarget;
+      existing.current = filtered;
+      existing.lastSeen = rawTarget.timestamp;
       existing.updateCount++;
-      
+      existing.trackState = existing.filter.getTrackState();
+      existing.coastCount = existing.filter.getCoastCount();
+      existing.lastInnovation = existing.filter.getLastInnovation();
+
       const point: TrajectoryPoint = {
-        id: `${target.id}-${target.timestamp}`,
-        targetId: target.id,
-        x: target.x,
-        y: target.y,
-        z: target.z,
-        speed: target.speed,
-        heading: target.heading,
-        timestamp: target.timestamp,
+        id: `${filtered.id}-${filtered.timestamp}`,
+        targetId: filtered.id,
+        x: filtered.x,
+        y: filtered.y,
+        z: filtered.z,
+        speed: filtered.speed,
+        heading: filtered.heading,
+        timestamp: filtered.timestamp,
       };
       existing.trajectory.push(point);
-      
+
       this.stats.totalUpdates++;
+      this.stats.filteredUpdates++;
+
+      return filtered;
     } else {
       if (this.targets.size >= this.maxTargets) {
         this.evictOldestTarget();
       }
-      
+
+      const filter = new AlphaBetaGammaFilter(rawTarget.type);
+      const filtered = filter.update(rawTarget);
+
       const trajectory = new RingBuffer<TrajectoryPoint>(this.trajectoryCapacity);
       const point: TrajectoryPoint = {
-        id: `${target.id}-${target.timestamp}`,
-        targetId: target.id,
-        x: target.x,
-        y: target.y,
-        z: target.z,
-        speed: target.speed,
-        heading: target.heading,
-        timestamp: target.timestamp,
+        id: `${filtered.id}-${filtered.timestamp}`,
+        targetId: filtered.id,
+        x: filtered.x,
+        y: filtered.y,
+        z: filtered.z,
+        speed: filtered.speed,
+        heading: filtered.heading,
+        timestamp: filtered.timestamp,
       };
       trajectory.push(point);
-      
-      this.targets.set(target.id, {
-        current: target,
+
+      this.targets.set(rawTarget.id, {
+        current: filtered,
+        rawCurrent: rawTarget,
         trajectory,
-        firstSeen: target.timestamp,
-        lastSeen: target.timestamp,
+        filter,
+        trackState: filter.getTrackState(),
+        firstSeen: rawTarget.timestamp,
+        lastSeen: rawTarget.timestamp,
         updateCount: 1,
+        coastCount: 0,
+        lastInnovation: 0,
       });
-      
+
       this.stats.totalTargets++;
       this.stats.activeTargets = this.targets.size;
+      this.stats.filteredUpdates++;
+
+      return filtered;
     }
+  }
+
+  performCoasting(now: number): TargetCartesian[] {
+    const coastedTargets: TargetCartesian[] = [];
+
+    for (const [id, info] of this.targets) {
+      const timeSinceLastSeen = now - info.lastSeen;
+      if (timeSinceLastSeen < this.coastCheckInterval) continue;
+      if (info.trackState === 'lost') continue;
+      if (info.trackState === 'init') continue;
+
+      const coasted = info.filter.coast(now);
+      if (coasted) {
+        coasted.id = id;
+        coasted.radarId = info.current.radarId;
+        coasted.type = info.current.type;
+        coasted.iff = info.current.iff;
+
+        info.current = coasted;
+        info.trackState = info.filter.getTrackState();
+        info.coastCount = info.filter.getCoastCount();
+
+        const point: TrajectoryPoint = {
+          id: `${coasted.id}-${coasted.timestamp}`,
+          targetId: coasted.id,
+          x: coasted.x,
+          y: coasted.y,
+          z: coasted.z,
+          speed: coasted.speed,
+          heading: coasted.heading,
+          timestamp: coasted.timestamp,
+        };
+        info.trajectory.push(point);
+
+        coastedTargets.push(coasted);
+      } else {
+        info.trackState = 'lost';
+      }
+    }
+
+    if (coastedTargets.length > 0) {
+      this.stats.coastingTargets = Array.from(this.targets.values())
+        .filter(t => t.trackState === 'coasting').length;
+    }
+
+    return coastedTargets;
   }
 
   private evictOldestTarget(): void {
     let oldestId: string | null = null;
     let oldestTime = Infinity;
-    
+
     for (const [id, info] of this.targets) {
       if (info.lastSeen < oldestTime) {
         oldestTime = info.lastSeen;
         oldestId = id;
       }
     }
-    
+
     if (oldestId) {
       this.targets.delete(oldestId);
       this.stats.droppedTargets++;
@@ -155,19 +232,23 @@ export class TargetTracker {
 
   cleanupStaleTargets(now: number = Date.now()): void {
     const staleIds: string[] = [];
-    
+
     for (const [id, info] of this.targets) {
       if (now - info.lastSeen > this.targetTimeout) {
         staleIds.push(id);
+      } else if (info.trackState === 'lost') {
+        staleIds.push(id);
       }
     }
-    
+
     for (const id of staleIds) {
       this.targets.delete(id);
     }
-    
+
     if (staleIds.length > 0) {
       this.stats.activeTargets = this.targets.size;
+      this.stats.coastingTargets = Array.from(this.targets.values())
+        .filter(t => t.trackState === 'coasting').length;
     }
   }
 
@@ -185,7 +266,7 @@ export class TargetTracker {
   }
 
   getStats(): TrackerStats {
-    return { ...this.stats };
+    return { ...this.stats, activeTargets: this.targets.size };
   }
 
   setTargetTimeout(timeout: number): void {
@@ -199,6 +280,8 @@ export class TargetTracker {
       totalTargets: this.stats.totalTargets,
       totalUpdates: this.stats.totalUpdates,
       droppedTargets: this.stats.droppedTargets,
+      coastingTargets: 0,
+      filteredUpdates: this.stats.filteredUpdates,
     };
   }
 }
