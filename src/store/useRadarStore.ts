@@ -1,6 +1,62 @@
 import { create } from 'zustand';
 import { useEffect, useRef } from 'react';
-import { TargetCartesian, RadarSite, Alert, TrajectoryPoint, IFF_COLORS, CONSTANTS, IFFCode } from '../../shared/types.js';
+import {
+  TargetCartesian,
+  RadarSite,
+  Alert,
+  TrajectoryPoint,
+  IFF_COLORS,
+  CONSTANTS,
+  IFFCode,
+  ShadowZoneMap,
+} from '../../shared/types.js';
+
+export interface TerrainData {
+  loaded: boolean;
+  gridSize: number;
+  realSize: number;
+  maxHeight: number;
+  heightScale: number;
+  displacementPngBase64?: string;
+  heightsB64?: string;
+}
+
+export interface RadarStore {
+  targets: Map<string, TargetCartesian>;
+  trajectories: Map<string, TrajectoryPoint[]>;
+  radarSites: RadarSite[];
+  alerts: Alert[];
+  selectedTargetId: string | null;
+  isConnected: boolean;
+  fps: number;
+  terrain: TerrainData;
+  shadowZones: ShadowZoneMap[];
+  stats: {
+    fps: number;
+    targetCount: number;
+    messagesReceived: number;
+    packetsReceived: number;
+    processingRate: number;
+    trajectoryPoints: number;
+    packetLoss: number;
+    uptime: number;
+    maxTargets: number;
+    targetByIFF: Record<IFFCode, number>;
+  };
+  scaleFactor: number;
+  
+  addTarget: (target: TargetCartesian) => void;
+  addTargets: (targets: TargetCartesian[]) => void;
+  setRadarSites: (sites: RadarSite[]) => void;
+  addAlert: (alert: Alert) => void;
+  dismissAlert: (alertId: string) => void;
+  selectTarget: (id: string | null) => void;
+  setConnected: (connected: boolean) => void;
+  updateFps: (fps: number) => void;
+  setTerrain: (terrain: Partial<TerrainData>) => void;
+  setShadowZones: (zones: ShadowZoneMap[]) => void;
+  clearAll: () => void;
+}
 
 export function useUptimeTracker() {
   const startTimeRef = useRef(Date.now());
@@ -58,6 +114,14 @@ export const useRadarStore = create<RadarStore>((set, get) => ({
   selectedTargetId: null,
   isConnected: false,
   fps: 0,
+  terrain: {
+    loaded: false,
+    gridSize: 512,
+    realSize: 160000,
+    maxHeight: 2500,
+    heightScale: 1,
+  },
+  shadowZones: [],
   stats: {
     fps: 0,
     targetCount: 0,
@@ -196,6 +260,15 @@ export const useRadarStore = create<RadarStore>((set, get) => ({
   updateFps: (fps) => {
     const { stats } = get();
     set({ fps, stats: { ...stats, fps } });
+  },
+
+  setTerrain: (terrain) => {
+    const { terrain: current } = get();
+    set({ terrain: { ...current, ...terrain, loaded: true } });
+  },
+
+  setShadowZones: (zones) => {
+    set({ shadowZones: zones });
   },
 
   clearAll: () => {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { useRadarStore, getTargetColor } from '../store/useRadarStore.js';
-import { TargetCartesian, RadarSite, TrajectoryPoint, CONSTANTS, TrackState } from '../../shared/types.js';
+import { TargetCartesian, RadarSite, TrajectoryPoint, CONSTANTS, TrackState, ShadowZoneMap } from '../../shared/types.js';
 import {
   toSceneCoords,
   createRadarBeam,
@@ -14,6 +14,10 @@ import {
   createGroundGrid,
   createRadarDome,
   degToRad,
+  createDisplacementTerrain,
+  TerrainRenderData,
+  createShadowZoneVolumes,
+  updateShadowZoneVolumes,
 } from '../utils/threeUtils.js';
 
 interface TargetObject {
@@ -28,6 +32,11 @@ interface RadarBeamObject {
   radar: RadarSite;
 }
 
+interface ShadowZoneObject {
+  group: THREE.Group;
+  data: ShadowZoneMap;
+}
+
 export default function Scene3D() {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -37,12 +46,17 @@ export default function Scene3D() {
   const animationIdRef = useRef<number | null>(null);
   const targetsMapRef = useRef<Map<string, TargetObject>>(new Map());
   const radarBeamsRef = useRef<Map<string, RadarBeamObject>>(new Map());
+  const shadowZonesRef = useRef<Map<string, ShadowZoneObject>>(new Map());
+  const terrainMeshRef = useRef<THREE.Mesh | null>(null);
+  const terrainLoadedRef = useRef(false);
   const frameCountRef = useRef(0);
   const lastTimeRef = useRef(performance.now());
   
   const [fps, setFps] = useState(0);
+  const [showTerrain, setShowTerrain] = useState(true);
+  const [showShadowZones, setShowShadowZones] = useState(true);
   
-  const { targets, trajectories, radarSites, selectedTargetId, selectTarget, updateFps } = useRadarStore();
+  const { targets, trajectories, radarSites, selectedTargetId, selectTarget, updateFps, terrain, shadowZones } = useRadarStore();
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -292,6 +306,99 @@ export default function Scene3D() {
   }, [radarSites]);
 
   useEffect(() => {
+    if (!sceneRef.current || !terrain.loaded || terrainLoadedRef.current) return;
+    const scene = sceneRef.current;
+
+    (async () => {
+      try {
+        const renderData: TerrainRenderData = {
+          gridSize: terrain.gridSize,
+          realSize: terrain.realSize,
+          maxHeight: terrain.maxHeight,
+          heightScale: terrain.heightScale,
+          heightsB64: terrain.heightsB64,
+          displacementPngBase64: terrain.displacementPngBase64,
+        };
+
+        const mesh = await createDisplacementTerrain(renderData, false);
+        terrainMeshRef.current = mesh;
+        scene.add(mesh);
+        terrainLoadedRef.current = true;
+      } catch (e) {
+        console.error('[Scene] 地形加载失败:', e);
+      }
+    })();
+
+    return () => {
+      if (terrainMeshRef.current) {
+        scene.remove(terrainMeshRef.current);
+        terrainMeshRef.current.geometry.dispose();
+        const mat = terrainMeshRef.current.material as THREE.Material;
+        if (Array.isArray(mat)) mat.forEach(m => m.dispose());
+        else mat.dispose();
+        terrainMeshRef.current = null;
+        terrainLoadedRef.current = false;
+      }
+    };
+  }, [terrain.loaded, terrain.gridSize, terrain.realSize, terrain.maxHeight, terrain.heightsB64, terrain.displacementPngBase64]);
+
+  useEffect(() => {
+    if (terrainMeshRef.current) {
+      terrainMeshRef.current.visible = showTerrain;
+    }
+  }, [showTerrain]);
+
+  useEffect(() => {
+    if (!sceneRef.current || !radarSites.length) return;
+    const scene = sceneRef.current;
+
+    const siteIds = new Set(radarSites.map(r => r.id));
+
+    for (const shadow of shadowZones) {
+      let obj = shadowZonesRef.current.get(shadow.radarId);
+      const radar = radarSites.find(r => r.id === shadow.radarId);
+
+      if (!obj) {
+        const group = createShadowZoneVolumes(
+          shadow,
+          radar?.maxRange || shadow.maxRange || CONSTANTS.RADAR_MAX_RANGE,
+          radar?.alt || 10
+        );
+        scene.add(group);
+        obj = { group, data: shadow };
+        shadowZonesRef.current.set(shadow.radarId, obj);
+      } else {
+        updateShadowZoneVolumes(
+          obj.group,
+          shadow,
+          radar?.maxRange || shadow.maxRange || CONSTANTS.RADAR_MAX_RANGE,
+          radar?.alt || 10
+        );
+        obj.data = shadow;
+      }
+
+      obj.group.visible = showShadowZones;
+    }
+
+    shadowZonesRef.current.forEach((obj, id) => {
+      if (!siteIds.has(id)) {
+        scene.remove(obj.group);
+        updateShadowZoneVolumes(obj.group, obj.data, 0, 0);
+        shadowZonesRef.current.delete(id);
+      }
+    });
+  }, [shadowZones, radarSites, showShadowZones]);
+
+  useEffect(() => {
+    if (!sceneRef.current) return;
+    sceneRef.current.traverse((obj) => {
+      if (obj instanceof THREE.Group && obj.name.startsWith('shadowZones_')) {
+        obj.visible = showShadowZones;
+      }
+    });
+  }, [showShadowZones]);
+
+  useEffect(() => {
     if (!sceneRef.current) return;
     
     const scene = sceneRef.current;
@@ -380,11 +487,6 @@ export default function Scene3D() {
     <div className="relative w-full h-full">
       <div ref={containerRef} className="w-full h-full" />
       
-      <div className="absolute top-4 left-4 bg-black/70 backdrop-blur-sm border border-cyan-500/30 rounded-lg px-4 py-2 text-cyan-400 font-mono text-sm">
-        <div>FPS: <span className={fps >= 50 ? 'text-green-400' : fps >= 30 ? 'text-yellow-400' : 'text-red-400'}>{fps}</span></div>
-        <div>目标: {targets.size}</div>
-      </div>
-      
       <div className="absolute bottom-4 left-4 bg-black/70 backdrop-blur-sm border border-cyan-500/30 rounded-lg px-4 py-2 text-xs font-mono">
         <div className="text-cyan-400 font-bold mb-1">敌我识别图例</div>
         <div className="grid grid-cols-2 gap-x-4 gap-y-1">
@@ -415,6 +517,37 @@ export default function Scene3D() {
           <div>• 滚轮: 缩放</div>
           <div>• 点击目标: 选中</div>
         </div>
+      </div>
+
+      <div className="absolute bottom-4 right-4 flex gap-2 z-20">
+        <button
+          onClick={() => setShowTerrain(!showTerrain)}
+          className={`px-3 py-1.5 text-xs rounded-lg border transition-all ${
+            showTerrain
+              ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400'
+              : 'bg-slate-800/50 border-slate-600/50 text-gray-400 hover:border-emerald-500/50 hover:text-emerald-400'
+          }`}
+        >
+          {showTerrain ? '隐藏地形' : '显示地形'}
+        </button>
+        <button
+          onClick={() => setShowShadowZones(!showShadowZones)}
+          className={`px-3 py-1.5 text-xs rounded-lg border transition-all ${
+            showShadowZones
+              ? 'bg-gray-500/20 border-gray-500/50 text-gray-300'
+              : 'bg-slate-800/50 border-slate-600/50 text-gray-400 hover:border-gray-500/50 hover:text-gray-300'
+          }`}
+        >
+          {showShadowZones ? '隐藏盲区' : '显示盲区'}
+        </button>
+      </div>
+
+      <div className="absolute top-4 left-4 bg-black/70 backdrop-blur-sm border border-cyan-500/30 rounded-lg px-4 py-2 text-cyan-400 font-mono text-sm">
+        <div>FPS: <span className={fps >= 50 ? 'text-green-400' : fps >= 30 ? 'text-yellow-400' : 'text-red-400'}>{fps}</span></div>
+        <div>目标: {targets.size}</div>
+        {shadowZones.length > 0 && (
+          <div>盲区: {shadowZones.reduce((n, s) => n + s.intervals.length, 0)}片</div>
+        )}
       </div>
     </div>
   );

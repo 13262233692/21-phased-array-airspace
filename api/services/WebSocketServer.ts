@@ -162,7 +162,7 @@ export class WebSocketBroadcastService extends EventEmitter {
     }
   }
 
-  private broadcast<T>(message: WSMessage<T>): void {
+  public broadcast<T>(message: WSMessage<T>): void {
     const msgStr = JSON.stringify(message);
     const msgBytes = Buffer.byteLength(msgStr, 'utf8');
     

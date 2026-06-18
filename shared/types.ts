@@ -13,6 +13,9 @@ export const CONSTANTS = {
   RADAR_AZIMUTH_SPAN: 360,
   RADAR_ELEVATION_SPAN: 90,
   RADAR_SCAN_SPEED: 30,
+  TERRAIN_GRID_SIZE: 512,
+  TERRAIN_REAL_SIZE: 160000,
+  TERRAIN_MAX_HEIGHT: 2500,
 } as const;
 
 export type TargetType = 'fighter' | 'bomber' | 'missile' | 'helicopter' | 'civil' | 'unknown';
@@ -21,7 +24,15 @@ export type RadarStatus = 'online' | 'offline' | 'error';
 export type TrackState = 'init' | 'tracking' | 'coasting' | 'lost';
 export type AlertType = 'incursion' | 'proximity' | 'lost' | 'new' | 'speed' | 'altitude' | 'heading' | 'ifff_change' | 'system';
 export type AlertSeverity = 'critical' | 'warning' | 'info';
-export type WSMessageType = 'target_update' | 'radar_status' | 'alert' | 'batch_update' | 'config' | 'scan_update';
+export type WSMessageType =
+  | 'target_update'
+  | 'radar_status'
+  | 'alert'
+  | 'batch_update'
+  | 'config'
+  | 'scan_update'
+  | 'terrain_update'
+  | 'shadowzone_update';
 
 export interface TargetSpherical {
   id: string;
@@ -123,3 +134,47 @@ export const TARGET_TYPE_LABELS: Record<TargetType, string> = {
   civil: '民航机',
   unknown: '未知',
 };
+
+export interface TerrainGrid {
+  gridSize: number;
+  realSize: number;
+  maxHeight: number;
+  heightScale: number;
+  centerE: number;
+  centerN: number;
+  heights: Float32Array;
+  displacementPngBase64?: string;
+}
+
+export interface ShadowZoneInterval {
+  azimuthStart: number;
+  azimuthEnd: number;
+  minElevation: number;
+  occluderHeight: number;
+  occluderDistance: number;
+}
+
+export interface ShadowZoneMap {
+  radarId: string;
+  timestamp: number;
+  azimuthResolution: number;
+  rangeResolution: number;
+  maxRange: number;
+  intervals: ShadowZoneInterval[];
+  blindElevationProfile: Float32Array;
+}
+
+export interface TerrainSamplePoint {
+  easting: number;
+  northing: number;
+  elevation: number;
+}
+
+export interface LOSResult {
+  visible: boolean;
+  blockAzimuth: number;
+  blockDistance: number;
+  blockHeight: number;
+  clearanceAngle: number;
+  samplePoints: TerrainSamplePoint[];
+}

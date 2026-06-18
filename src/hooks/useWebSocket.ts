@@ -1,11 +1,35 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { useRadarStore } from '../store/useRadarStore.js';
-import { WSMessage, TargetCartesian, RadarSite, Alert, CONSTANTS } from '../../shared/types.js';
+import { useRadarStore, TerrainData } from '../store/useRadarStore.js';
+import { WSMessage, TargetCartesian, RadarSite, Alert, ShadowZoneMap, CONSTANTS } from '../../shared/types.js';
+
+async function fetchTerrainData(): Promise<void> {
+  try {
+    const httpProtocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+    const res = await fetch(`${httpProtocol}//${window.location.hostname}:${(window as any).__API_PORT__ || 3001}/api/terrain`);
+    const json = await res.json();
+    if (json.success && json.data) {
+      const d = json.data as Omit<TerrainData, 'loaded'> & { shadowZones: ShadowZoneMap[] };
+      useRadarStore.getState().setTerrain({
+        gridSize: d.gridSize,
+        realSize: d.realSize,
+        maxHeight: d.maxHeight,
+        heightScale: d.heightScale,
+        displacementPngBase64: d.displacementPngBase64,
+        heightsB64: d.heightsB64,
+      });
+      if (d.shadowZones && d.shadowZones.length) {
+        useRadarStore.getState().setShadowZones(d.shadowZones);
+      }
+    }
+  } catch (e) {
+    console.warn('[WS] Initial terrain fetch failed:', e);
+  }
+}
 
 export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const { addTarget, addTargets, setRadarSites, addAlert, setConnected } = useRadarStore();
+  const { addTarget, addTargets, setRadarSites, addAlert, setConnected, setShadowZones } = useRadarStore();
 
   const handleMessage = useCallback((event: MessageEvent) => {
     try {
@@ -24,13 +48,19 @@ export function useWebSocket() {
         case 'alert':
           addAlert(message.data as Alert);
           break;
+        case 'shadowzone_update':
+          setShadowZones(message.data as ShadowZoneMap[]);
+          break;
+        case 'terrain_update':
+          fetchTerrainData();
+          break;
         default:
           break;
       }
     } catch (err) {
       console.error('[WS] Failed to parse message:', err);
     }
-  }, [addTarget, addTargets, setRadarSites, addAlert]);
+  }, [addTarget, addTargets, setRadarSites, addAlert, setShadowZones]);
 
   const connect = useCallback(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -43,6 +73,7 @@ export function useWebSocket() {
     wsRef.current.onopen = () => {
       console.log('[WS] Connected');
       setConnected(true);
+      fetchTerrainData();
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
